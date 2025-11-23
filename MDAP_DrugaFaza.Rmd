@@ -1,0 +1,176 @@
+---
+title: "DrugaFaza"
+author: "Klara Škaulj"
+date: "2025-06-15"
+output: html_document
+---
+
+```{r setup, message=FALSE, warning=FALSE, include=FALSE}
+knitr::opts_chunk$set(message = FALSE,echo = TRUE, warning = FALSE)
+```
+
+```{r}
+#UČITAVANJE POTREBNIH PAKETA
+library(tidyverse)
+library(corrplot)
+library(ggplot2)
+library(caret)
+library(pROC)
+library(car)
+library(MASS)
+
+
+#UČITAVANJE I PRIPREMA PODATAKA
+data <- read.csv("mdap.csv")
+data <- data[-1, ]
+head(data)
+
+
+
+summary(data)
+```
+```{r}
+#Faktorizacija varijabli - pretvaraju se iz numeričkih u faktorske
+data$SEX <- as.factor(data$SEX)
+data$MARRIAGE <- as.factor(data$MARRIAGE)
+data$EDUCATION <- as.factor(data$EDUCATION)
+data$DEFAULT <- as.factor(data$DEFAULT)
+data$PAY_0 <- as.factor(data$PAY_0)
+data$PAY_2 <- as.factor(data$PAY_2)
+data$PAY_3 <- as.factor(data$PAY_3)
+data$PAY_4 <- as.factor(data$PAY_4)
+data$PAY_5 <- as.factor(data$PAY_5)
+data$PAY_6 <- as.factor(data$PAY_6)
+```
+
+```{r}
+#uklanjamo varijablu ID
+data = subset(data, select = -c(ID))
+```
+
+```{r}
+set.seed(14283873)
+```
+
+
+
+
+
+# Logistička regresija
+```{r}
+#logistička regresija
+model <- glm(DEFAULT ~ LIMIT + SEX  + MARRIAGE + AGE + PAY_0 + PAY_2 + BILL_AMT1 + PAY_AMT1, data=data, family = "binomial")
+summary(model)
+```
+
+Limit kredita, spol, brak, starost, povijest plaćanja, iznos računa i plaćanja su bitni prediktori defaulta.
+
+Obrazovanje nije značajan faktor u ovom modelu.
+
+Koeficijenti kašnjenja u plaćanju (PAY_*) jasno pokazuju da veće kašnjenje snažno povećava rizik defaulta.
+
+Dobri parametri modela (AIC 26554, smanjenje devijance od 31702 do 26484) sugeriraju dobru prilagodbu.
+
+
+# Vizualizacija važnosti varijabli
+```{r}
+#Vizualizacija važnosti varijabli 
+library(broom)
+
+coefs <- tidy(model)
+
+ggplot(coefs, aes(x = reorder(term, estimate), y = estimate)) +
+  geom_bar(stat = "identity", fill = "skyblue") +
+  coord_flip() +
+  labs(title = "Koeficijenti logističke regresije",
+       x = "Prediktori", y = "Procijenjeni efekt (log-odds)")
+
+```
+
+
+# Interpretacija koeficijenata
+```{r}
+exp_coef <- exp(coef(model))
+se <- summary(model)$coefficients[, "Std. Error"]
+lower <- exp(coef(model) - 1.96 * se)
+upper <- exp(coef(model) + 1.96 * se)
+data.frame(OR = exp_coef, Lower_CI = lower, Upper_CI = upper)
+
+
+```
+# Evaluacija modela
+```{r}
+
+#Predikcija vjerojatnosti
+predicted_probs <- predict(model, type = "response")
+predicted_class <- ifelse(predicted_probs > 0.5, 1, 0)
+
+#Matrica konfuzije
+confusionMatrix(as.factor(predicted_class), data$DEFAULT)
+
+#ROC i AUC
+roc_curve <- roc(data$DEFAULT, predicted_probs)
+plot(roc_curve, col = "blue", main = "ROC krivulja")
+auc(roc_curve)
+
+```
+```{r}
+#Dijagnostika modela
+vif(model)
+```
+
+
+# Testovi koje smo još u prvoj fazi odlučili da ćemo provesti
+```{r}
+#HI kvadrat test da se provjeri postoji li veza između vairjabli SEX i DEFAULT
+
+con_data=data.frame(data$SEX, data$DEFAULT)
+con_data=table(data$SEX, data$DEFAULT)
+#print(con_data)
+
+#HI kvadrat
+print(chisq.test(con_data))
+
+#vizualizacija
+barplot(t(con_data), beside = TRUE, col=c("lightblue", "lightpink"),
+        main="Odnos varijabli DEFAULT i SEX", xlab="SEX", ylab="Broj")
+
+legend("topright",                      
+       legend = c("Muški", "Ženski"),   
+       fill = c("lightblue", "lightpink"))
+
+
+
+
+```
+
+Postoji statistički značajna povezanost između spola i statusa kreditnog zadana. Drugim riječima, vjerojatnost da netko uđe u kredit zavisi o spolu, odnosno distribucije varijable DEFAULT nisu jednake između muškaraca i žena.
+
+```{r}
+#T-test
+# t-test za usporedbu srednjih vrijednosti limita
+t_test_rezultat <- t.test(LIMIT ~ DEFAULT, data = data)
+
+# Prikaz rezultata
+print(t_test_rezultat)
+
+#prikaz srednjih vrijednosti po grupama
+aggregate(LIMIT ~ DEFAULT, data = data, FUN = mean)
+
+#vizualizacija
+
+ggplot(data, aes(x = factor(DEFAULT),
+                 y = LIMIT,
+                 fill = factor(DEFAULT))) +
+  geom_boxplot() +
+  scale_x_discrete(labels = c("Podmirio", "Nije podmirio")) +
+  scale_fill_manual(values = c("lightblue", "lightpink")) +
+  labs(title = "Boxplot kreditnog limita prema statusu otplate",
+       x = "Default status",
+       y = "LIMIT_BAL") +
+  theme_minimal()
+
+
+```
+
+Na temelju Welchovog t-testa možemo zaključiti da postoji statistički značajna razlika u prosječnim kreditnim limitima između klijenata koji su podmirili dug i onih koji nisu (p < 0.00001). Klijenti koji nisu podmirili dug imaju značajno niži prosječni kreditni limit u odnosu na one koji su podmirili dug.
